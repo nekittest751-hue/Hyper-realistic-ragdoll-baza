@@ -1,22 +1,27 @@
 from __future__ import annotations
 
-import gzip
+import io
 import os
 import secrets
 import sqlite3
 import time
-from pathlib import Path
+import urllib.request
+import zipfile
 from typing import Optional
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel, Field
 
-BASE = Path(__file__).resolve().parent
-DB_PATH = os.getenv("DATABASE_PATH", str(BASE / "baza_test_range.sqlite3"))
+ASSET_URL = os.getenv(
+    "ASSET_ARCHIVE_URL",
+    "https://662946bd-8207-4c2e-869e-9c9f00c7bb80.sandbox.floot.app/_cdn/static/c0249d64-b353-4806-8e91-555a789b8dc9-baza_test_range_assets.zip",
+)
+DB_PATH = os.getenv("DATABASE_PATH", "/tmp/baza_test_range.sqlite3")
 MAX_PLAYERS = 16
 PLAYER_TTL = 18
 ROOM_TTL = 60 * 60 * 12
+ASSETS: dict[str, bytes] = {}
 
 app = FastAPI(title="BAZA TEST RANGE 1.0 API", version="1.0.0")
 
@@ -43,6 +48,15 @@ def init_db():
         )""")
         c.execute("CREATE INDEX IF NOT EXISTS idx_players_updated ON players(updated_at)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_rooms_public ON rooms(is_public, updated_at)")
+
+
+def load_assets():
+    request = urllib.request.Request(ASSET_URL, headers={"User-Agent": "BAZA-TEST-RANGE/1.0"})
+    with urllib.request.urlopen(request, timeout=45) as response:
+        archive_bytes = response.read()
+    with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
+        ASSETS["index.html"] = archive.read("index.html")
+        ASSETS["logo.webp"] = archive.read("logo.webp")
 
 
 def cleanup(c):
@@ -96,11 +110,12 @@ class PlayerState(BaseModel):
 @app.on_event("startup")
 def startup():
     init_db()
+    load_assets()
 
 
 @app.get("/healthz")
 def health():
-    return {"ok": True, "service": "baza-test-range", "version": "1.0.0"}
+    return {"ok": True, "service": "baza-test-range", "version": "1.0.0", "assets_loaded": bool(ASSETS)}
 
 
 @app.get("/api/rooms")
@@ -195,9 +210,13 @@ def get_state(code: str, id: Optional[str] = Query(default=None, max_length=80))
 
 @app.get("/")
 def index():
-    return HTMLResponse(gzip.decompress((BASE / "index.html.gz").read_bytes()).decode("utf-8"))
+    if "index.html" not in ASSETS:
+        raise HTTPException(503, "Игра загружается. Обнови страницу через несколько секунд.")
+    return HTMLResponse(ASSETS["index.html"].decode("utf-8"))
 
 
 @app.get("/logo.webp")
 def logo():
-    return Response((BASE / "logo.webp").read_bytes(), media_type="image/webp")
+    if "logo.webp" not in ASSETS:
+        raise HTTPException(503, "Логотип ещё загружается.")
+    return Response(ASSETS["logo.webp"], media_type="image/webp")
