@@ -2,7 +2,7 @@ services:
   - type: web
     name: baza-test-range-1
     runtime: python
-    plan: starter
+    plan: free
     buildCommand: >-
       curl -fL "https://629c13ff-ea0e-4216-94d4-0479603c951c.sandbox.floot.app/_cdn/static/18a522bd-953b-42e0-bffc-5511460bcf2c-baza-test-range-1.0.1.zip" -o /tmp/baza-release.zip &&
       python -c "import zipfile; zipfile.ZipFile('/tmp/baza-release.zip').extractall('/tmp/baza-release')" &&
@@ -10,7 +10,3 @@ services:
       pip install -r requirements.txt
     startCommand: uvicorn server:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /api/health
-    disk:
-      name: baza-room-data
-      mountPath: /var/data
-      sizeGB: 1
